@@ -15,14 +15,34 @@ inline bool operator==(Resolution a, Resolution b) { return a.width == b.width &
 inline bool operator!=(Resolution a, Resolution b) { return !(a == b); }
 
 // Things the player can bind a key to.
-enum class Action { Pause, ShowUpgrades, Count };
+enum class Action { Pause, ShowUpgrades, Click, Restart, Count };
 
 constexpr int kActionCount = (int)Action::Count;
 
-// Raylib key codes, in Action order: SPACE and TAB.
-constexpr std::array<int, kActionCount> kDefaultKeys = {32, 258};
+// Raylib key codes, in Action order: SPACE, TAB, F and R.
+constexpr std::array<int, kActionCount> kDefaultKeys = {32, 258, 70, 82};
 
 const char *ActionName(Action action);
+
+// Normal is the operating system's own cursor; the others are drawn by the game.
+enum class CursorStyle { Normal, Arrow, Crosshair, Dot, Count };
+
+constexpr int kCursorStyleCount = (int)CursorStyle::Count;
+
+const char *CursorStyleName(CursorStyle style);
+
+struct CursorColor
+{
+	const char *name;
+	unsigned char r, g, b;
+};
+
+const std::vector<CursorColor> &CursorColors();
+const std::vector<int> &CursorSizes(); // percentages, smallest first
+const std::vector<int> &FpsLimits();   // frames per second; 0 = unlimited (last)
+
+// The value before (-1) or after (+1) `current` in the list, wrapping around.
+int StepValue(const std::vector<int> &values, int current, int direction);
 
 struct Settings
 {
@@ -30,6 +50,12 @@ struct Settings
 	bool fullscreen = false;
 	bool muted = false;
 	std::array<int, kActionCount> keys = kDefaultKeys;
+
+	bool showFps = false;
+	int fpsLimit = 60;                 // one of FpsLimits()
+	CursorStyle cursorStyle = CursorStyle::Normal;
+	int cursorSize = 100;              // one of CursorSizes()
+	int cursorColor = 0;               // index into CursorColors()
 
 	int Key(Action action) const { return keys[(int)action]; }
 };

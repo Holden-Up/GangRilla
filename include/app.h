@@ -11,7 +11,7 @@
 
 #define GAME_TITLE "GangRilla"
 
-enum class Screen { Menu, Options, Keybinds, Playing, LevelComplete, Victory, GameOver };
+enum class Screen { Menu, Options, Keybinds, Cursor, Playing, LevelComplete, Victory, GameOver };
 
 constexpr int kUpgradeChoices = 3;
 
@@ -29,8 +29,10 @@ struct OptionsLayout
 	Rectangle heading;
 	Rectangle resolutionLabel;                                  // "Resolution" text area (left)
 	Rectangle resolutionPrev, resolutionValue, resolutionNext;  // [<] 1280 x 720 [>]
-	Rectangle fullscreen, mute;                                 // whole clickable rows
-	Rectangle keybinds;                                         // opens the keybinds screen
+	Rectangle fullscreen, mute, showFps;                        // whole clickable rows
+	Rectangle fpsLabel;                                         // "FPS limit"
+	Rectangle fpsPrev, fpsValue, fpsNext;                       // [<] 60 [>]
+	Rectangle keybinds, cursor;                                 // open their own screens
 	Rectangle back;
 	int headingFontSize, fontSize;
 };
@@ -43,6 +45,18 @@ struct KeybindsLayout
 	Rectangle keys[kActionCount]; // click one, then press the new key
 	Rectangle hint;
 	Rectangle reset, back;
+	int headingFontSize, fontSize;
+};
+
+struct CursorLayout
+{
+	Rectangle panel;
+	Rectangle heading;
+	Rectangle styles[kCursorStyleCount];
+	Rectangle sizeLabel, sizePrev, sizeValue, sizeNext;
+	Rectangle colorLabel;
+	std::vector<Rectangle> colors; // one swatch per CursorColors() entry
+	Rectangle preview, hint, back;
 	int headingFontSize, fontSize;
 };
 
@@ -64,7 +78,8 @@ struct LevelCompleteLayout
 // Shown when the run is over: won or lost.
 struct EndLayout
 {
-	Rectangle heading, summary;
+	Rectangle heading, summary, stats;
+	Rectangle buffs; // panel listing the run's upgrades
 	Rectangle playAgain, menu;
 	int headingFontSize, fontSize;
 };
@@ -72,6 +87,7 @@ struct EndLayout
 MenuLayout GetMenuLayout(int screenWidth, int screenHeight);
 OptionsLayout GetOptionsLayout(int screenWidth, int screenHeight);
 KeybindsLayout GetKeybindsLayout(int screenWidth, int screenHeight);
+CursorLayout GetCursorLayout(int screenWidth, int screenHeight);
 HudLayout GetHudLayout(int screenWidth, int screenHeight);
 LevelCompleteLayout GetLevelCompleteLayout(int screenWidth, int screenHeight);
 EndLayout GetEndLayout(int screenWidth, int screenHeight);
@@ -97,11 +113,14 @@ public:
 	const std::vector<Upgrade> &Offers() const { return offers; } // the cards on the pick screen
 	bool Paused() const { return paused; }
 	bool ShowingUpgrades() const { return showingUpgrades; }
+	bool ConfirmingRestart() const { return confirmRestart; }
 
 private:
 	void UpdateMenu(const Input &input);
 	void UpdateOptions(const Input &input);
 	void UpdateKeybinds(const Input &input);
+	void UpdateCursor(const Input &input);
+	bool UpdateRestartPrompt(const Input &input); // true if it used this frame's input
 	void UpdatePlaying(const Input &input, float dt);
 	void UpdateLevelComplete(const Input &input);
 	void UpdateEnd(const Input &input);
@@ -114,6 +133,8 @@ private:
 	void PickLevelBackground();
 	void ApplyDisplay();
 	void ApplyAudio();
+	void ApplyFrameLimit();
+	void ApplyCursor();
 	void SaveNow();
 	void PlayClick();
 	void CycleResolution(int direction);
@@ -122,6 +143,11 @@ private:
 	void DrawMenu(Vector2 mouse) const;
 	void DrawOptions(Vector2 mouse) const;
 	void DrawKeybinds(Vector2 mouse) const;
+	void DrawCursorSettings(Vector2 mouse) const;
+	void DrawRestartPrompt() const;
+	void DrawUpgradeRows(Rectangle area, float rowHeight) const;
+	void DrawFps() const;
+	void DrawCursorShape(CursorStyle style, Vector2 at) const;
 	void DrawPause() const;
 	void DrawUpgradeList() const;
 	void DrawPlaying() const;
@@ -150,6 +176,7 @@ private:
 	bool paused = false;
 	bool showingUpgrades = false; // true while the upgrades key is held; the level waits
 	int rebinding = -1;           // action waiting for its new key, or -1
+	bool confirmRestart = false;  // the "are you sure?" prompt is open
 
 	// Enemies are drawn with the gorilla image.
 	Texture2D gorilla{};

@@ -34,6 +34,8 @@ void Run::Reset()
 	level = 1;
 	hp = maxHp = kStartHp;
 	totalDefeated = 0;
+	clicks = misses = 0;
+	timePlayed = 0.0f;
 	tauntTimer = 0.0f;
 	upgrades = Upgrades{};
 	enemies.clear();
@@ -129,9 +131,11 @@ bool Run::Click(Vector2 point)
 {
 	if (State() != RunState::Playing) return false;
 
+	clicks++;
 	const int index = FindTarget(point);
 	if (index < 0)
 	{
+		misses++;
 		Hurt(kMissDamage);
 		AddText("-1 HP", point);
 		return false;
@@ -316,6 +320,7 @@ void Run::Update(float dt)
 {
 	if (State() != RunState::Playing) return;
 
+	timePlayed += dt;
 	freezeTimer = std::max(0.0f, freezeTimer - dt);
 	UpdateHunter(dt);
 	UpdatePoison(dt);

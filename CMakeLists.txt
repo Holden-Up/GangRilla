@@ -69,6 +69,11 @@ endif()
 
 target_sources("${CMAKE_PROJECT_NAME}" PRIVATE ${MY_SOURCES} )
 
+#the exe/window icon and the name and version Windows shows for the game
+if(WIN32)
+	target_sources("${CMAKE_PROJECT_NAME}" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/windows/gangrilla.rc")
+endif()
+
 
 if(MSVC) # If using the VS compiler...
 
