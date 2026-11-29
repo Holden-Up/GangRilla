@@ -69,6 +69,9 @@ public:
 	int Hp() const { return hp; }
 	int MaxHp() const { return maxHp; } // starting HP plus Second Chance bonuses
 	int TotalDefeated() const { return totalDefeated; }
+	int Clicks() const { return clicks; }             // clicks made during levels
+	int Misses() const { return misses; }             // ...of which hit nothing
+	float TimePlayed() const { return timePlayed; }   // seconds of level time, pauses excluded
 	float TimeLeft() const { return timeLeft; }
 	float LevelSeconds() const;
 	bool Frozen() const { return freezeTimer > 0.0f; }
@@ -100,6 +103,8 @@ private:
 	int hp = kStartHp;
 	int maxHp = kStartHp;
 	int totalDefeated = 0;
+	int clicks = 0, misses = 0;
+	float timePlayed = 0.0f;
 	float timeLeft = 0.0f;
 	float freezeTimer = 0.0f;
 	float hunterTimer = 0.0f;

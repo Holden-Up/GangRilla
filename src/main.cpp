@@ -17,7 +17,6 @@ int main()
 	InitWindow(settings.resolution.width, settings.resolution.height, GAME_TITLE);
 	InitAudioDevice(); // may fail on machines without audio; the game copes (IsAudioDeviceReady)
 	SetExitKey(KEY_NULL); // ESC means "back", not "quit the whole game"
-	SetTargetFPS(60);
 
 	{
 		App app(settings, settingsPath);
