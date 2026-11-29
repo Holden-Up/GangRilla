@@ -25,19 +25,18 @@ Vector2 EnemySize(int screenHeight, float aspect)
 Rectangle EnemyRect(const Enemy &e, Vector2 size, int w, int h)
 {
 	// Map 0..1 onto the range the top-left corner may take.
-	return {e.x * (w - size.x), e.y * (h - size.y), size.x, size.y};
+	const Vector2 own = SizeOf(e, size);
+	return {e.x * (w - own.x), e.y * (h - own.y), own.x, own.y};
 }
 
-static Enemy RandomEnemy()
+static void Randomise(Enemy &e)
 {
-	Enemy e;
 	e.x = Rnd(0.0f, 1.0f);
 	e.y = Rnd(0.0f, 1.0f);
 	e.heading = Rnd(0.0f, 2.0f * kPi);
 	e.speedTimer = Rnd(0.3f, 1.5f);
 	e.moveTime = Rnd(0.0f, 10.0f); // so a group doesn't weave in unison
 	e.feintTimer = Rnd(0.8f, 2.0f);
-	return e;
 }
 
 // Total area `e` shares with the others.
@@ -55,28 +54,23 @@ static float OverlapArea(const Enemy &e, const std::vector<Enemy> &others, Vecto
 	return total;
 }
 
-std::vector<Enemy> SpawnEnemies(int count, Vector2 size, int w, int h)
+void AddEnemy(std::vector<Enemy> &enemies, Enemy enemy, Vector2 size, int w, int h)
 {
-	std::vector<Enemy> enemies;
-	enemies.reserve(count);
-	for (int i = 0; i < count; i++)
+	// Take the first free spot; if the screen is too crowded, the least crowded one tried.
+	Randomise(enemy);
+	Enemy best = enemy;
+	float bestArea = OverlapArea(best, enemies, size, w, h);
+	for (int attempt = 0; attempt < 200 && bestArea > 0.0f; attempt++)
 	{
-		// Take the first free spot; if the screen is too crowded, the least crowded one tried.
-		Enemy best = RandomEnemy();
-		float bestArea = OverlapArea(best, enemies, size, w, h);
-		for (int attempt = 0; attempt < 200 && bestArea > 0.0f; attempt++)
+		Randomise(enemy);
+		const float area = OverlapArea(enemy, enemies, size, w, h);
+		if (area < bestArea)
 		{
-			Enemy candidate = RandomEnemy();
-			const float area = OverlapArea(candidate, enemies, size, w, h);
-			if (area < bestArea)
-			{
-				best = candidate;
-				bestArea = area;
-			}
+			best = enemy;
+			bestArea = area;
 		}
-		enemies.push_back(best);
 	}
-	return enemies;
+	enemies.push_back(best);
 }
 
 // Reflect the heading (and the fake's target, so it isn't dragged back).
@@ -140,7 +134,7 @@ static void MoveEnemy(Enemy &e, float dt, MoveMods mods)
 			break;
 	}
 
-	eff *= mods.speedScale;
+	eff *= mods.speedScale * e.speedBoost;
 	e.x += std::cos(e.heading) * eff * dt;
 	e.y += std::sin(e.heading) * eff * dt;
 
@@ -164,37 +158,39 @@ static float Shift(float &pos, float pixels, float room)
 
 // Pushes two positions apart along one axis. `dir` is +1 if b is on the far side of a, else -1.
 // If one of them is against a wall, the other takes the rest of the push.
-static void Separate(float &a, float &b, float dir, float overlap, float room)
+static void Separate(float &a, float &b, float dir, float overlap, float roomA, float roomB)
 {
 	float remaining = overlap;
-	remaining -= std::fabs(Shift(a, -dir * overlap / 2.0f, room));
-	remaining -= std::fabs(Shift(b, dir * remaining, room));
-	if (remaining > 0.0f) Shift(a, -dir * remaining, room);
+	remaining -= std::fabs(Shift(a, -dir * overlap / 2.0f, roomA));
+	remaining -= std::fabs(Shift(b, dir * remaining, roomB));
+	if (remaining > 0.0f) Shift(a, -dir * remaining, roomA);
 }
 
 // If two enemies overlap, push them apart along the shallowest axis and turn them away.
 static void Collide(Enemy &a, Enemy &b, Vector2 size, int w, int h)
 {
-	const float roomX = w - size.x, roomY = h - size.y;
-	if (roomX <= 0.0f || roomY <= 0.0f) return;
+	const Vector2 sa = SizeOf(a, size), sb = SizeOf(b, size);
+	const float roomAx = w - sa.x, roomAy = h - sa.y, roomBx = w - sb.x, roomBy = h - sb.y;
+	if (roomAx <= 0.0f || roomAy <= 0.0f || roomBx <= 0.0f || roomBy <= 0.0f) return;
 
-	const float dx = (b.x - a.x) * roomX;
-	const float dy = (b.y - a.y) * roomY;
-	const float overlapX = size.x - std::fabs(dx);
-	const float overlapY = size.y - std::fabs(dy);
+	// Distance between centres.
+	const float dx = (b.x * roomBx + sb.x / 2) - (a.x * roomAx + sa.x / 2);
+	const float dy = (b.y * roomBy + sb.y / 2) - (a.y * roomAy + sa.y / 2);
+	const float overlapX = (sa.x + sb.x) / 2 - std::fabs(dx);
+	const float overlapY = (sa.y + sb.y) / 2 - std::fabs(dy);
 	if (overlapX <= 0.0f || overlapY <= 0.0f) return;
 
 	if (overlapX < overlapY) // side by side
 	{
 		const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-		Separate(a.x, b.x, dir, overlapX, roomX);
+		Separate(a.x, b.x, dir, overlapX, roomAx, roomBx);
 		if (std::cos(a.heading) * dir > 0.0f) MirrorX(a); // only turn one that is heading inward
 		if (std::cos(b.heading) * dir < 0.0f) MirrorX(b);
 	}
 	else // one above the other
 	{
 		const float dir = (dy >= 0.0f) ? 1.0f : -1.0f;
-		Separate(a.y, b.y, dir, overlapY, roomY);
+		Separate(a.y, b.y, dir, overlapY, roomAy, roomBy);
 		if (std::sin(a.heading) * dir > 0.0f) MirrorY(a);
 		if (std::sin(b.heading) * dir < 0.0f) MirrorY(b);
 	}

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "best_time.h"
 #include "raylib.h"
 
 #include <string>
@@ -19,7 +20,7 @@ int main()
 	SetExitKey(KEY_NULL); // ESC means "back", not "quit the whole game"
 
 	{
-		App app(settings, settingsPath);
+		App app(settings, settingsPath, BestTimePath(GetApplicationDirectory()));
 
 		// Closes on: the Exit button, the window's X button, or Alt+F4.
 		while (!WindowShouldClose() && !app.QuitRequested())

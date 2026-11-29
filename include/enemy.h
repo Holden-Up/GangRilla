@@ -5,8 +5,20 @@
 
 #include <vector>
 
+enum class EnemyKind
+{
+	Normal,
+	Decoy,      // a fake: costs HP to click and doesn't count toward the level
+	Silverback, // bigger and tougher
+	Joker,      // switches on another challenge when clicked
+	Boss
+};
+
 struct Enemy
 {
+	EnemyKind kind = EnemyKind::Normal;
+
+
 	// Position as a fraction (0..1) of the room it has to move in, so it behaves the same at every
 	// resolution and is always fully inside the window.
 	float x = 0.5f, y = 0.5f;
@@ -28,6 +40,15 @@ struct Enemy
 	int hp = 1, maxHp = 1;
 	bool poisoned = false;
 	float poisonTimer = 0.0f; // time until the next poison damage
+	float healTimer = 0.0f;   // time left untouched (Second Wind)
+	float rageTimer = 0.0f;   // > 0 while sped up by being hit (Enraged)
+
+	// Size, as multiples of the base enemy size. `width`/`height` are what is used; the rest is
+	// how they are worked out.
+	float width = 1.0f, height = 1.0f;
+	float drift = 1.0f, driftTarget = 1.0f, driftTimer = 0.0f; // Size Roulette
+
+	float speedBoost = 1.0f; // this enemy's own speed multiplier
 };
 
 // Upgrades that change how enemies move.
@@ -40,11 +61,15 @@ struct MoveMods
 // The size every enemy is drawn at, for an image of the given width/height ratio.
 Vector2 EnemySize(int screenHeight, float aspect);
 
-// Where an enemy is drawn / clickable.
+// This enemy's own size in pixels, given the base size.
+inline Vector2 SizeOf(const Enemy &enemy, Vector2 base) { return {base.x * enemy.width, base.y * enemy.height}; }
+
+// Where an enemy is drawn / clickable. `size` is the base size.
 Rectangle EnemyRect(const Enemy &enemy, Vector2 size, int screenWidth, int screenHeight);
 
-// `count` enemies at random spots, not overlapping each other where there is room.
-std::vector<Enemy> SpawnEnemies(int count, Vector2 size, int screenWidth, int screenHeight);
+// Adds `enemy` (kind and size already set) at a random spot with random movement, away from the
+// others where there is room.
+void AddEnemy(std::vector<Enemy> &enemies, Enemy enemy, Vector2 size, int screenWidth, int screenHeight);
 
 // Advances every enemy by dt seconds, bouncing them off the window edges and each other.
 void UpdateEnemies(std::vector<Enemy> &enemies, float dt, Vector2 size, int screenWidth, int screenHeight,

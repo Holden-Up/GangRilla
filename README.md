@@ -1,6 +1,7 @@
 # GangRilla
 
-A clicking roguelite: clear 10 levels of gorillas and pick an upgrade after each one.
+A clicking roguelite: clear 15 levels of gorillas, ending in a boss battle, and pick an upgrade
+after each one.
 
 ## Running the game (Windows)
 
@@ -16,6 +17,13 @@ If Windows shows a warning, click **More info**, then **Run anyway**.
 - You start with 10 HP. A missed click costs 1 HP.
 - If the level timer runs out, you lose 3 HP and the timer restarts.
 - The run ends when your HP reaches 0. The end screen shows your clicks, time and upgrades.
+- Between levels, click a card to select it, then press **Confirm**.
+- From level 5 on you also pick a **challenge** that makes the gorillas harder. Challenges last the
+  rest of the run and stack.
+- Clicking a **Joker Gorilla** switches on another challenge for the rest of that level.
+- Level 15 is the boss battle: every gorilla is slender, and one big boss needs many hits.
+- Your fastest win is shown on the main menu and saved in
+  `%LOCALAPPDATA%\GangRilla\best_time_15_levels.txt`. Pauses and pick screens don't count toward it.
 
 ## Controls
 
@@ -23,7 +31,7 @@ If Windows shows a warning, click **More info**, then **Run anyway**.
 |---|---|
 | Hit a gorilla | Left click or F |
 | Pause | Space |
-| View your upgrades | Hold Tab |
+| View your upgrades and challenges | Hold Tab |
 | Restart the run | R, then R again to confirm (Space goes back) |
 | Back to menu (ends the run) | Esc |
 

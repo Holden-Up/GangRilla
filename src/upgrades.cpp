@@ -23,6 +23,7 @@ const UpgradeInfo &GetUpgradeInfo(Upgrade upgrade)
 		{"Extra Time", "+5 seconds on each level's timer.", 9},
 		{"Time Thief", "Each defeat adds 0.5 seconds.", 9},
 		{"Second Chance", "+2 HP right now.", 9},
+		{"All or Nothing", "Next level at 1 HP. Survive to get all 3 next pick.", 9},
 	};
 	return info[(int)upgrade];
 }
@@ -60,12 +61,13 @@ float Upgrades::PoisonInterval() const
 float Upgrades::ExtraSeconds() const { return 5.0f * Count(Upgrade::ExtraTime); }
 float Upgrades::SecondsPerDefeat() const { return 0.5f * Count(Upgrade::TimeThief); }
 
-std::vector<Upgrade> RollUpgradeOffers(const Upgrades &owned, int count)
+std::vector<Upgrade> RollUpgradeOffers(const Upgrades &owned, int count, bool allowAllOrNothing)
 {
 	std::vector<Upgrade> pool;
 	for (int i = 0; i < kUpgradeCount; i++)
 	{
 		const Upgrade u = (Upgrade)i;
+		if (u == Upgrade::AllOrNothing && !allowAllOrNothing) continue;
 		if (owned.Count(u) < GetUpgradeInfo(u).maxStacks) pool.push_back(u);
 	}
 
