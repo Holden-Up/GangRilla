@@ -1,98 +1,39 @@
+#include "app.h"
 #include "raylib.h"
-#include <iostream>
 
-#pragma region imgui
-#include "imgui.h"
-#include "rlImGui.h"
-#include "imguiThemes.h"
-#pragma endregion
+#include <string>
 
-
-
-int main(void)
+int main()
 {
+#if PRODUCTION_BUILD
+	// The shipped game finds resources/ next to the exe, however it was launched.
+	ChangeDirectory(GetApplicationDirectory());
+#endif
 
-	SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-	InitWindow(800, 450, "raylib [core] example - basic window");
+	// Saved next to the exe so it works wherever the game is installed/copied.
+	const std::string settingsPath = std::string(GetApplicationDirectory()) + "settings.cfg";
+	Settings settings = LoadSettings(settingsPath);
 
-#pragma region imgui
-	rlImGuiSetup(true);
+	InitWindow(settings.resolution.width, settings.resolution.height, GAME_TITLE);
+	InitAudioDevice(); // may fail on machines without audio; the game copes (IsAudioDeviceReady)
+	SetExitKey(KEY_NULL); // ESC means "back", not "quit the whole game"
+	SetTargetFPS(60);
 
-	//you can use whatever imgui theme you like!
-	//ImGui::StyleColorsDark();
-	//imguiThemes::yellow();
-	//imguiThemes::gray();
-	imguiThemes::green();
-	//imguiThemes::red();
-	//imguiThemes::embraceTheDarkness();
-
-
-	ImGuiIO &io = ImGui::GetIO(); (void)io;
-	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Enable Keyboard Controls
-	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;           // Enable Docking
-	io.FontGlobalScale = 2;
-
-	ImGuiStyle &style = ImGui::GetStyle();
-	if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
 	{
-		//style.WindowRounding = 0.0f;
-		style.Colors[ImGuiCol_WindowBg].w = 0.5f;
-		//style.Colors[ImGuiCol_DockingEmptyBg].w = 0.f;
-	}
+		App app(settings, settingsPath);
 
-#pragma endregion
-
-
-
-	while (!WindowShouldClose())
-	{
-		BeginDrawing();
-		ClearBackground(RAYWHITE);
-
-
-	#pragma region imgui
-		rlImGuiBegin();
-
-		ImGui::PushStyleColor(ImGuiCol_WindowBg, {});
-		ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, {});
-		ImGui::DockSpaceOverViewport(ImGui::GetMainViewport());
-		ImGui::PopStyleColor(2);
-	#pragma endregion
-
-
-		ImGui::Begin("Test");
-
-		ImGui::Text("Hello");
-		ImGui::Button("Button");
-		ImGui::Button("Button2");
-
-		ImGui::End();
-
-
-		DrawText("Congrats! You created your first window!", 190, 200, 20, LIGHTGRAY);
-
-
-	#pragma region imgui
-		rlImGuiEnd();
-
-		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+		// Closes on: the Exit button, the window's X button, or Alt+F4.
+		while (!WindowShouldClose() && !app.QuitRequested())
 		{
-			ImGui::UpdatePlatformWindows();
-			ImGui::RenderPlatformWindowsDefault();
+			app.Update(ReadInput(), GetFrameTime());
+
+			BeginDrawing();
+			app.Draw(GetMousePosition());
+			EndDrawing();
 		}
-	#pragma endregion
+	} // App (and its sound) is destroyed before the audio device / window are closed
 
-		EndDrawing();
-	}
-
-
-#pragma region imgui
-	rlImGuiShutdown();
-#pragma endregion
-
-
-
+	CloseAudioDevice();
 	CloseWindow();
-
 	return 0;
 }
