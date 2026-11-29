@@ -22,6 +22,7 @@ enum class Upgrade
 	ExtraTime,
 	TimeThief,
 	SecondChance,
+	AllOrNothing,
 	Count
 };
 
@@ -63,4 +64,5 @@ constexpr int kCritMultiplier = 3;
 constexpr int kSecondChanceHp = 2;
 
 // Up to `count` different upgrades, picked at random from those not yet maxed out.
-std::vector<Upgrade> RollUpgradeOffers(const Upgrades &owned, int count);
+// All or Nothing is left out unless `allowAllOrNothing`.
+std::vector<Upgrade> RollUpgradeOffers(const Upgrades &owned, int count, bool allowAllOrNothing = true);

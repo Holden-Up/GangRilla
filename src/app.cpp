@@ -1,5 +1,7 @@
 #include "app.h"
 
+#include "best_time.h"
+#include "facts.h"
 #include "keys.h"
 
 #include <algorithm>
@@ -19,6 +21,7 @@ MenuLayout GetMenuLayout(int w, int h)
 	MenuLayout l;
 	l.titleFontSize = (int)(96 * s);
 	l.buttonFontSize = (int)(32 * s);
+	l.factFontSize = (int)(24 * s);
 
 	const float bw = 320 * s, bh = 64 * s, gap = 20 * s;
 	const float blockH = 3 * bh + 2 * gap;
@@ -28,7 +31,8 @@ MenuLayout GetMenuLayout(int w, int h)
 	l.play = {x, top, bw, bh};
 	l.options = {x, top + bh + gap, bw, bh};
 	l.exit = {x, top + 2 * (bh + gap), bw, bh};
-	l.title = {0, h * 0.12f, (float)w, 80 * s};
+	l.title = {(w - 760 * s) / 2.0f, 28 * s, 760 * s, 150 * s};
+	l.bestTime = {x, top - 50 * s, bw, 38 * s};
 	return l;
 }
 
@@ -144,6 +148,7 @@ HudLayout GetHudLayout(int w, int h)
 	l.hpBar = {margin, h - margin - barH, 130 * s, barH};
 	l.timer = {(w - timerW) / 2.0f, h - margin - boxH, timerW, boxH};
 	l.level = {l.timer.x + timerW + 5 * s, l.timer.y, 110 * s, boxH};
+	l.bossBar = {w / 2.0f - 200 * s, l.timer.y - 28 * s, 400 * s, 20 * s};
 	return l;
 }
 
@@ -154,15 +159,19 @@ LevelCompleteLayout GetLevelCompleteLayout(int w, int h)
 	l.headingFontSize = (int)(48 * s);
 	l.fontSize = (int)(26 * s);
 
-	l.heading = {0, h * 0.10f, (float)w, 56 * s};
+	l.heading = {0, h * 0.05f, (float)w, 56 * s};
 	l.prompt = {0, l.heading.y + 70 * s, (float)w, 32 * s};
 
-	const float cw = 270 * s, ch = 320 * s, gap = 30 * s;
+	const float cw = 270 * s, ch = 300 * s, gap = 30 * s;
 	const float rowW = kUpgradeChoices * cw + (kUpgradeChoices - 1) * gap;
 	for (int i = 0; i < kUpgradeChoices; i++)
 	{
-		l.cards[i] = {(w - rowW) / 2.0f + i * (cw + gap), h * 0.38f, cw, ch};
+		l.cards[i] = {(w - rowW) / 2.0f + i * (cw + gap), h * 0.27f, cw, ch};
 	}
+
+	const float bw = 280 * s, bh = 58 * s;
+	l.confirm = {(w - bw) / 2.0f, l.cards[0].y + ch + 24 * s, bw, bh};
+	l.hint = {0, l.confirm.y + bh + 16 * s, (float)w, 24 * s};
 	return l;
 }
 
@@ -191,7 +200,10 @@ EndLayout GetEndLayout(int w, int h)
 // ---------------------------------------------------------------------------------------
 
 static const float kInputDelay = 0.6f;
-static const int kTitleFontLoadSize = 192; // large, then scaled down smoothly
+static const int kMenuFontLoadSize = 64; // larger than shown, then scaled down smoothly
+static const float kFactAngle = -30.0f;  // degrees; negative rises to the right
+static const float kFactPulseSeconds = 1.2f; // one grow-and-shrink
+static const float kFactPulseGrow = 0.12f;   // 0.12 = up to 12% bigger
 
 // Loads an image as a smoothly scaling texture.
 static bool LoadSmoothTexture(const char *path, Texture2D &out)
@@ -229,6 +241,13 @@ static std::string FormatTime(float seconds)
 	return text;
 }
 
+// Text at (x, y), made smaller if needed to stay within maxWidth.
+static void DrawFitted(const char *text, float x, float y, float maxWidth, int fontSize, Color color)
+{
+	while (fontSize > 10 && MeasureText(text, fontSize) > maxWidth) fontSize--;
+	DrawText(text, (int)x, (int)y, fontSize, color);
+}
+
 // A short synthesized blip, so the mute option has something audible to mute.
 static bool MakeClickSound(Sound &out)
 {
@@ -254,8 +273,11 @@ static bool MakeClickSound(Sound &out)
 	return IsSoundReady(out);
 }
 
-App::App(const Settings &initial, const std::string &path) : settingsPath(path)
+App::App(const Settings &initial, const std::string &path, const std::string &bestPath)
+	: settingsPath(path), bestTimePath(bestPath)
 {
+	if (!bestTimePath.empty()) bestTime = LoadBestTime(bestTimePath);
+
 	int monitor = GetCurrentMonitor();
 	available = ResolutionsFittingMonitor(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
 	if (available.empty()) available = AllResolutions(); // monitor size unknown: don't offer nothing
@@ -278,7 +300,9 @@ App::App(const Settings &initial, const std::string &path) : settingsPath(path)
 	else TraceLog(LOG_WARNING, "Could not load gorilla.jpg");
 
 	LoadBackgrounds();
-	LoadTitleFont();
+	LoadLogo();
+	LoadMenuFont();
+	PickFact();
 
 	// The window was created at the saved size; this fixes it up if it wasn't valid and enters
 	// fullscreen if requested.
@@ -294,7 +318,8 @@ App::~App()
 	if (hasGorilla) UnloadTexture(gorilla);
 	if (hasMenuBackground) UnloadTexture(menuBackground);
 	for (Texture2D &texture : levelBackgrounds) UnloadTexture(texture);
-	if (hasTitleFont) UnloadFont(titleFont);
+	if (hasLogo) UnloadTexture(logo);
+	if (hasMenuFont) UnloadFont(menuFont);
 }
 
 void App::LoadBackgrounds()
@@ -318,31 +343,67 @@ void App::LoadBackgrounds()
 	UnloadDirectoryFiles(files);
 }
 
-void App::LoadTitleFont()
+void App::LoadLogo()
+{
+	const char *candidates[] = {RESOURCES_PATH "GANGRILLAZ-Logo.png", RESOURCES_PATH "GANGRILLA-Logo.png"};
+	for (const char *path : candidates)
+	{
+		if (!FileExists(path)) continue;
+		Image image = LoadImage(path);
+		if (!IsImageReady(image)) continue;
+
+		// Trim the empty margin so the letters fill the space given to them.
+		ImageCrop(&image, GetImageAlphaBorder(image, 0.1f));
+		logo = LoadTextureFromImage(image);
+		UnloadImage(image);
+		if (!IsTextureReady(logo)) continue;
+
+		hasLogo = true;
+		GenTextureMipmaps(&logo);
+		SetTextureFilter(logo, TEXTURE_FILTER_TRILINEAR);
+		return;
+	}
+	TraceLog(LOG_WARNING, "Could not load the logo; showing the title as text");
+}
+
+void App::LoadMenuFont()
 {
 	const char *windows = std::getenv("WINDIR");
 	const std::string winFonts = std::string(windows ? windows : "C:\\Windows") + "\\Fonts\\";
 
 	// First one found wins.
 	const std::string candidates[] = {
-		winFonts + "segoescb.ttf",                                        // Windows: Segoe Script Bold
-		winFonts + "segoesc.ttf",                                         // Windows: Segoe Script
-		"/System/Library/Fonts/Supplemental/Brush Script.ttf",            // macOS
-		"/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",    // many Linux systems
+		winFonts + "segoeuib.ttf",                                  // Windows: Segoe UI Bold
+		winFonts + "arialbd.ttf",                                   // Windows: Arial Bold
+		"/System/Library/Fonts/Supplemental/Arial Bold.ttf",        // macOS
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",     // many Linux systems
 	};
 	for (const std::string &path : candidates)
 	{
 		if (!FileExists(path.c_str())) continue;
-		Font font = LoadFontEx(path.c_str(), kTitleFontLoadSize, nullptr, 0);
+		Font font = LoadFontEx(path.c_str(), kMenuFontLoadSize, nullptr, 0);
 		if (!IsFontReady(font) || font.texture.id == GetFontDefault().texture.id) continue; // failed to load
 
-		titleFont = font;
-		hasTitleFont = true;
-		GenTextureMipmaps(&titleFont.texture);
-		SetTextureFilter(titleFont.texture, TEXTURE_FILTER_TRILINEAR);
+		menuFont = font;
+		hasMenuFont = true;
+		GenTextureMipmaps(&menuFont.texture);
+		SetTextureFilter(menuFont.texture, TEXTURE_FILTER_TRILINEAR);
 		return;
 	}
-	TraceLog(LOG_WARNING, "No title font found; using the built-in one");
+	TraceLog(LOG_WARNING, "No menu font found; using the built-in one");
+}
+
+// A random menu fact, different from the last one.
+void App::PickFact()
+{
+	const int count = (int)MenuFacts().size();
+	if (count < 2 || fact < 0)
+	{
+		fact = GetRandomValue(0, count - 1);
+		return;
+	}
+	const int pick = GetRandomValue(0, count - 2);
+	fact = (pick >= fact) ? pick + 1 : pick;
 }
 
 // A random level background, different from the one just shown when there is a choice.
@@ -415,15 +476,46 @@ void App::CheckLevelOver()
 		case RunState::Playing: return;
 		case RunState::Dead: screen = Screen::GameOver; break;
 		case RunState::LevelCleared:
-			if (run.Level() >= kLevelCount) screen = Screen::Victory;
-			else
+			if (run.Level() >= kLevelCount)
 			{
-				offers = RollUpgradeOffers(run.Owned(), kUpgradeChoices);
-				screen = Screen::LevelComplete;
+				screen = Screen::Victory;
+				RecordTime();
+				break;
 			}
-			break;
+			// All or Nothing is only offered while there is still a later pick to pay it out.
+			offers = RollUpgradeOffers(run.Owned(), kUpgradeChoices,
+			                           !run.TakesAllOffers() && run.Level() < kLevelCount - 1);
+			ShowPickScreen(Screen::LevelComplete);
+			return;
 	}
 	inputDelay = kInputDelay;
+}
+
+void App::ShowPickScreen(Screen which)
+{
+	screen = which;
+	if (which == Screen::Challenge)
+	{
+		Challenges picked = run.Challenged();
+		picked.thisLevel = {}; // the Joker's extras end with the level
+		challengeOffers = RollChallengeOffers(picked, kUpgradeChoices);
+	}
+	selected = -1;
+	inputDelay = kInputDelay;
+}
+
+// Called when a run is won.
+void App::RecordTime()
+{
+	const float time = run.TimePlayed();
+	newBestTime = bestTime <= 0.0f || time < bestTime;
+	if (!newBestTime) return;
+
+	bestTime = time;
+	if (!bestTimePath.empty() && !SaveBestTime(bestTime, bestTimePath))
+	{
+		TraceLog(LOG_WARNING, "Could not save the best time to %s", bestTimePath.c_str());
+	}
 }
 
 void App::CycleResolution(int direction)
@@ -447,12 +539,14 @@ void App::Update(const Input &raw, float dt)
 	if (!choosingKey && input.Pressed(settings.Key(Action::Click))) input.clicked = true;
 
 	dt = std::max(0.0f, std::min(dt, 0.1f)); // a long hitch must not teleport the gorillas
-	showingUpgrades = (screen == Screen::Playing || screen == Screen::LevelComplete) && !confirmRestart &&
-	                  input.Down(settings.Key(Action::ShowUpgrades));
+	const bool inRun = screen == Screen::Playing || screen == Screen::LevelComplete || screen == Screen::Challenge;
+	showingUpgrades = inRun && !confirmRestart && input.Down(settings.Key(Action::ShowUpgrades));
 	const bool levelWaiting = screen == Screen::Playing && (paused || showingUpgrades || confirmRestart);
 	if (!levelWaiting) run.UpdateEffects(dt);
 	inputDelay = std::max(0.0f, inputDelay - dt);
+	pulseTime = std::fmod(pulseTime + dt, kFactPulseSeconds);
 
+	const Screen before = screen;
 	switch (screen)
 	{
 		case Screen::Menu: UpdateMenu(input); break;
@@ -461,9 +555,11 @@ void App::Update(const Input &raw, float dt)
 		case Screen::Cursor: UpdateCursor(input); break;
 		case Screen::Playing: UpdatePlaying(input, dt); break;
 		case Screen::LevelComplete: UpdateLevelComplete(input); break;
+		case Screen::Challenge: UpdateChallenge(input); break;
 		case Screen::Victory:
 		case Screen::GameOver: UpdateEnd(input); break;
 	}
+	if (screen == Screen::Menu && before != Screen::Menu) PickFact(); // a new one every visit
 }
 
 void App::UpdateMenu(const Input &input)
@@ -681,25 +777,53 @@ void App::UpdatePlaying(const Input &input, float dt)
 	CheckLevelOver();
 }
 
-void App::UpdateLevelComplete(const Input &input)
+// Shared by both pick screens. Clicking a card highlights it; only the confirm button proceeds.
+bool App::UpdatePickScreen(const Input &input, bool canSelect)
 {
-	if (UpdateRestartPrompt(input)) return;
+	if (UpdateRestartPrompt(input)) return false;
 	if (input.escape)
 	{
 		screen = Screen::Menu;
-		return;
+		return false;
 	}
-	if (!input.clicked || inputDelay > 0.0f || showingUpgrades) return;
+	if (!input.clicked || inputDelay > 0.0f || showingUpgrades) return false;
 
-	LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
-	for (size_t i = 0; i < offers.size(); i++)
+	const LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
+	if (canSelect)
 	{
-		if (!ui::Hit(l.cards[i], input.mouse)) continue;
-		PlayClick();
-		run.Take(offers[i]);
-		StartLevel(run.Level() + 1);
-		break;
+		for (int i = 0; i < kUpgradeChoices; i++)
+		{
+			if (!ui::Hit(l.cards[i], input.mouse)) continue;
+			PlayClick();
+			selected = i;
+			return false;
+		}
 	}
+	if (!ui::Hit(l.confirm, input.mouse) || (canSelect && selected < 0)) return false;
+	PlayClick();
+	return true;
+}
+
+void App::UpdateLevelComplete(const Input &input)
+{
+	const bool takeAll = run.TakesAllOffers();
+	if (!UpdatePickScreen(input, !takeAll)) return;
+
+	if (takeAll)
+	{
+		for (Upgrade upgrade : offers) run.Take(upgrade);
+	}
+	else run.Take(offers[selected]);
+
+	if (run.Level() >= kFirstChallengeLevel) ShowPickScreen(Screen::Challenge);
+	else StartLevel(run.Level() + 1);
+}
+
+void App::UpdateChallenge(const Input &input)
+{
+	if (!UpdatePickScreen(input, true)) return;
+	run.Take(challengeOffers[selected]);
+	StartLevel(run.Level() + 1);
 }
 
 void App::UpdateEnd(const Input &input)
@@ -760,13 +884,18 @@ void App::Draw(Vector2 mouse) const
 		case Screen::Playing:
 			DrawPlaying();
 			if (confirmRestart) DrawRestartPrompt();
-			else if (showingUpgrades) DrawUpgradeList();
+			else if (showingUpgrades) DrawBuildOverlay();
 			else if (paused) DrawPause();
 			break;
 		case Screen::LevelComplete:
 			DrawLevelComplete(mouse);
 			if (confirmRestart) DrawRestartPrompt();
-			else if (showingUpgrades) DrawUpgradeList();
+			else if (showingUpgrades) DrawBuildOverlay();
+			break;
+		case Screen::Challenge:
+			DrawChallenge(mouse);
+			if (confirmRestart) DrawRestartPrompt();
+			else if (showingUpgrades) DrawBuildOverlay();
 			break;
 		case Screen::Victory:
 		case Screen::GameOver: DrawEnd(mouse); break;
@@ -809,12 +938,93 @@ void App::DrawMenu(Vector2 mouse) const
 {
 	const float s = ui::Scale(GetScreenHeight());
 	MenuLayout l = GetMenuLayout(GetScreenWidth(), GetScreenHeight());
-	const Font font = hasTitleFont ? titleFont : GetFontDefault();
-	const float spacing = hasTitleFont ? 0.0f : l.titleFontSize / 10.0f;
-	ui::DrawOutlinedText(font, GAME_TITLE, l.title, (float)l.titleFontSize, spacing, 5 * s, BLACK, WHITE);
+	Rectangle titleArea = l.title;
+	if (hasLogo)
+	{
+		// As big as fits in the title space, without stretching.
+		const float scale = std::min(l.title.width / logo.width, l.title.height / logo.height);
+		const float lw = logo.width * scale, lh = logo.height * scale;
+		titleArea = {l.title.x + (l.title.width - lw) / 2, l.title.y + (l.title.height - lh) / 2, lw, lh};
+		DrawTexturePro(logo, {0, 0, (float)logo.width, (float)logo.height}, titleArea, {0, 0}, 0.0f, WHITE);
+	}
+	else
+	{
+		const Font font = hasMenuFont ? menuFont : GetFontDefault();
+		ui::DrawOutlinedText(font, GAME_TITLE, l.title, (float)l.titleFontSize, 2.0f, 5 * s, BLACK, WHITE);
+	}
+	const std::string best = "Best time: " + (bestTime > 0.0f ? FormatTime(bestTime) : std::string("--:--"));
+	DrawRectangleRec(l.bestTime, Color{0, 0, 0, 180});
+	ui::DrawCenteredText(best.c_str(), l.bestTime, (int)(24 * s), GOLD);
 	ui::DrawButton(l.play, "Play Game", ui::Hit(l.play, mouse), l.buttonFontSize);
 	ui::DrawButton(l.options, "Options", ui::Hit(l.options, mouse), l.buttonFontSize);
 	ui::DrawButton(l.exit, "Exit", ui::Hit(l.exit, mouse), l.buttonFontSize);
+	DrawFact(l, titleArea);
+}
+
+// A tilted one-liner over the bottom-right corner of the title.
+void App::DrawFact(const MenuLayout &l, Rectangle titleArea) const
+{
+	if (fact < 0) return;
+	const float s = ui::Scale(GetScreenHeight());
+	const Font font = hasMenuFont ? menuFont : GetFontDefault();
+	const float fontSize = (float)l.factFontSize, spacing = 1.0f;
+	auto widthOf = [&](const std::string &t) { return MeasureTextEx(font, t.c_str(), fontSize, spacing).x; };
+
+	// Split a long one into two lines at the space that balances them best.
+	const std::string all = MenuFacts()[fact];
+	std::vector<std::string> lines = {all};
+	if (widthOf(all) > 280 * s)
+	{
+		float best = widthOf(all);
+		for (size_t at = all.find(' '); at != std::string::npos; at = all.find(' ', at + 1))
+		{
+			const std::string first = all.substr(0, at), second = all.substr(at + 1);
+			const float longest = std::max(widthOf(first), widthOf(second));
+			if (longest < best)
+			{
+				best = longest;
+				lines = {first, second};
+			}
+		}
+	}
+
+	float textW = 0.0f;
+	for (const std::string &line : lines) textW = std::max(textW, widthOf(line));
+	const float lineH = fontSize * 1.1f, textH = lineH * lines.size();
+	const float boxW = textW + 24 * s, boxH = textH + 12 * s;
+	const float angle = kFactAngle * DEG2RAD;
+	const float c = std::cos(angle), sn = std::sin(angle);
+
+	// Keep the whole tilted block on screen, even at the top of its pulse (so it never shifts).
+	const float largest = 1.0f + kFactPulseGrow;
+	const float halfW = (boxW * std::fabs(c) + boxH * std::fabs(sn)) / 2 * largest + 4;
+	const float halfH = (boxW * std::fabs(sn) + boxH * std::fabs(c)) / 2 * largest + 4;
+	Vector2 centre = {titleArea.x + titleArea.width * 0.90f, titleArea.y + titleArea.height * 0.95f};
+	centre.x = std::max(halfW, std::min(centre.x, GetScreenWidth() - halfW));
+	centre.y = std::max(halfH, std::min(centre.y, GetScreenHeight() - halfH));
+
+	// Grows slightly and shrinks back, over and over.
+	const float pulse = 1.0f + kFactPulseGrow * 0.5f * (1.0f - std::cos(2.0f * PI * pulseTime / kFactPulseSeconds));
+
+	// Yellow background, tilted with the text, with a soft shadow to lift it off the picture.
+	const Vector2 half = {boxW * pulse / 2, boxH * pulse / 2};
+	DrawRectanglePro({centre.x + 4 * s, centre.y + 5 * s, boxW * pulse, boxH * pulse}, half, kFactAngle, Color{0, 0, 0, 90});
+	DrawRectanglePro({centre.x, centre.y, boxW * pulse, boxH * pulse}, half, kFactAngle, Color{255, 214, 0, 255});
+
+	for (size_t i = 0; i < lines.size(); i++)
+	{
+		const float down = (i - (lines.size() - 1) / 2.0f) * lineH * pulse; // offset before tilting
+		const Vector2 at = {centre.x - sn * down, centre.y + c * down};
+		const Vector2 origin = {widthOf(lines[i]) * pulse / 2, fontSize * pulse / 2};
+		auto stamp = [&](float dx, float dy, Color color) {
+			DrawTextPro(font, lines[i].c_str(), {at.x + dx, at.y + dy}, origin, kFactAngle, fontSize * pulse,
+			            spacing * pulse, color);
+		};
+		// Dark letters with a white outline, so they read clearly on the yellow.
+		const float edge = std::max(1.2f, 1.6f * s) * pulse;
+		for (int k = 0; k < 16; k++) stamp(std::cos(k * PI / 8) * edge, std::sin(k * PI / 8) * edge, WHITE);
+		stamp(0, 0, BLACK);
+	}
 }
 
 void App::DrawOptions(Vector2 mouse) const
@@ -1021,45 +1231,75 @@ void App::DrawPause() const
 	ui::DrawCenteredText(other.c_str(), {0, h * 0.58f, (float)w, 30 * s}, (int)(22 * s), Color{200, 205, 215, 255});
 }
 
-void App::DrawUpgradeList() const
+void App::DrawBuildOverlay() const
 {
 	const int w = GetScreenWidth(), h = GetScreenHeight();
 	const float s = ui::Scale(h);
 
-	int owned = 0;
-	for (int n : run.Owned().stacks) owned += n > 0;
+	int upgradeRows = 0, challengeRows = 0;
+	for (int n : run.Owned().stacks) upgradeRows += n > 0;
+	for (int i = 0; i < kChallengeCount; i++) challengeRows += run.Challenged().Count((Challenge)i) > 0;
+	const int rows = std::max({upgradeRows, challengeRows, 1});
 
-	const float rowH = 44 * s, pw = 900 * s;
-	const float ph = 100 * s + std::max(owned, 1) * rowH;
+	const float pw = std::min(940 * s, w - 20.0f);
+	const float ph = std::min(130 * s + rows * 42 * s, h - 30 * s);
 	const Rectangle panel = {(w - pw) / 2.0f, (h - ph) / 2.0f, pw, ph};
 
 	DrawRectangle(0, 0, w, h, Color{0, 0, 0, 150});
 	DrawRectangleRec(panel, Color{30, 36, 50, 245});
 	DrawRectangleLinesEx(panel, 2, Color{120, 135, 170, 255});
-	ui::DrawCenteredText("Your upgrades", {panel.x, panel.y + 20 * s, pw, 40 * s}, (int)(36 * s), RAYWHITE);
-
-	DrawUpgradeRows({panel.x, panel.y + 80 * s, pw, ph - 80 * s}, rowH);
+	ui::DrawCenteredText("Your build", {panel.x, panel.y + 16 * s, pw, 40 * s}, (int)(36 * s), RAYWHITE);
+	DrawBuild({panel.x, panel.y + 70 * s, pw, ph - 78 * s});
 }
 
-// "Name xN   description" for every owned upgrade, from the top of the area.
-void App::DrawUpgradeRows(Rectangle area, float rowH) const
+// Two columns: owned upgrades on the left, challenges on the right. Rows get tighter (and lose
+// their descriptions) when there are many.
+void App::DrawBuild(Rectangle area) const
 {
 	const float s = ui::Scale(GetScreenHeight());
-	float y = area.y;
-	bool any = false;
-	char text[64];
+	struct Row
+	{
+		std::string name;
+		const char *description;
+	};
+	std::vector<Row> columns[2];
 	for (int i = 0; i < kUpgradeCount; i++)
 	{
 		const int n = run.Owned().stacks[i];
 		if (n == 0) continue;
 		const UpgradeInfo &info = GetUpgradeInfo((Upgrade)i);
-		std::snprintf(text, sizeof text, "%s x%d", info.name, n);
-		DrawText(text, (int)(area.x + 24 * s), (int)(y + (rowH - 24 * s) / 2), (int)(24 * s), GOLD);
-		DrawText(info.description, (int)(area.x + 280 * s), (int)(y + (rowH - 18 * s) / 2), (int)(18 * s), RAYWHITE);
-		y += rowH;
-		any = true;
+		columns[0].push_back({std::string(info.name) + " x" + std::to_string(n), info.description});
 	}
-	if (!any) ui::DrawCenteredText("None yet", {area.x, area.y, area.width, rowH}, (int)(24 * s), LIGHTGRAY);
+	for (int i = 0; i < kChallengeCount; i++)
+	{
+		const int n = run.Challenged().Count((Challenge)i);
+		if (n == 0) continue;
+		const ChallengeInfo &info = GetChallengeInfo((Challenge)i);
+		std::string name = std::string(info.name) + " x" + std::to_string(n);
+		if (run.Challenged().thisLevel[i] > 0) name += " (Joker)";
+		columns[1].push_back({name, info.description});
+	}
+
+	const float columnW = area.width / 2, pad = 20 * s, headerH = 32 * s;
+	for (int c = 0; c < 2; c++)
+	{
+		const float x = area.x + c * columnW + pad, maxW = columnW - 2 * pad;
+		const Color accent = (c == 0) ? GOLD : Color{255, 110, 110, 255};
+		DrawText(c == 0 ? "Upgrades" : "Challenges", (int)x, (int)area.y, (int)(24 * s), accent);
+
+		float y = area.y + headerH;
+		if (columns[c].empty()) DrawText("None yet", (int)x, (int)y, (int)(18 * s), LIGHTGRAY);
+
+		const float rowH = std::min(42 * s, (area.height - headerH) / std::max((int)columns[c].size(), 1));
+		const bool describe = rowH >= 30 * s;
+		for (const Row &row : columns[c])
+		{
+			const int nameSize = (int)std::min(20 * s, rowH * (describe ? 0.5f : 0.8f));
+			DrawFitted(row.name.c_str(), x, y, maxW, nameSize, accent);
+			if (describe) DrawFitted(row.description, x, y + rowH * 0.52f, maxW, (int)(14 * s), RAYWHITE);
+			y += rowH;
+		}
+	}
 }
 
 Vector2 App::GorillaSize(int h) const
@@ -1068,45 +1308,77 @@ Vector2 App::GorillaSize(int h) const
 	return EnemySize(h, aspect);
 }
 
-void App::DrawGorilla(Rectangle dst, float rotation, Color tint) const
+void App::DrawGorilla(Rectangle dst, float rotation, Color tint, bool mirrored) const
 {
 	// Rotates about the centre.
 	const Rectangle centred = {dst.x + dst.width / 2, dst.y + dst.height / 2, dst.width, dst.height};
 	const Vector2 origin = {dst.width / 2, dst.height / 2};
-	if (hasGorilla) DrawTexturePro(gorilla, {0, 0, (float)gorilla.width, (float)gorilla.height}, centred, origin, rotation, tint);
+	const float sourceW = mirrored ? -(float)gorilla.width : (float)gorilla.width;
+	if (hasGorilla) DrawTexturePro(gorilla, {0, 0, sourceW, (float)gorilla.height}, centred, origin, rotation, tint);
 	else DrawRectanglePro(centred, origin, rotation, RED); // image missing: still playable
+}
+
+void App::DrawEnemy(const Enemy &enemy) const
+{
+	const float s = ui::Scale(GetScreenHeight());
+	const Rectangle dst = run.RectOf(enemy);
+	const bool hidden = run.Hidden();
+
+	// The Joker is deliberately drawn like any other gorilla.
+	Color tint = WHITE;
+	if (enemy.kind == EnemyKind::Boss) tint = Color{255, 150, 150, 255};
+	if (enemy.kind == EnemyKind::Silverback) tint = Color{170, 190, 225, 255};
+	if (enemy.rageTimer > 0.0f && run.Challenged().Count(Challenge::Enraged) > 0) tint = Color{255, 150, 90, 255};
+	if (enemy.poisoned) tint = Color{150, 255, 120, 255};
+	if (run.Frozen()) tint = Color{130, 180, 255, 255};
+	const float alpha = hidden ? 0.07f : 1.0f; // Camouflage
+
+	DrawGorilla(dst, 0.0f, Fade(tint, alpha), enemy.kind == EnemyKind::Decoy);
+
+	// Health: shown at the bottom of the screen for the boss, and not while camouflaged.
+	if (enemy.maxHp <= 1 || enemy.kind == EnemyKind::Boss || hidden) return;
+	const float gap = 2 * s, barH = 7 * s;
+	const Color red = {230, 60, 60, 255};
+	DrawRectangleRec({dst.x, dst.y, dst.width, barH + 2 * gap}, Color{0, 0, 0, 170});
+	if (enemy.maxHp > 8) // too many blocks to tell apart
+	{
+		DrawRectangleRec({dst.x + gap, dst.y + gap, (dst.width - 2 * gap) * enemy.hp / enemy.maxHp, barH}, red);
+		return;
+	}
+	const float blockW = (dst.width - gap * (enemy.maxHp + 1)) / enemy.maxHp;
+	for (int i = 0; i < enemy.hp; i++)
+	{
+		DrawRectangleRec({dst.x + gap + i * (blockW + gap), dst.y + gap, blockW, barH}, red);
+	}
+}
+
+void App::DrawMud() const
+{
+	for (const Splat &splat : run.Splats())
+	{
+		const float fade = std::min(1.0f, splat.timeLeft / 0.4f);
+		const Color mud = Fade(Color{92, 60, 30, 255}, fade);
+		DrawCircleV(splat.centre, splat.radius * 0.75f, mud);
+		for (int i = 0; i < 7; i++)
+		{
+			const float angle = i * 2 * PI / 7 + 0.4f;
+			const float reach = splat.radius * ((i % 2) ? 0.75f : 0.6f);
+			DrawCircleV({splat.centre.x + std::cos(angle) * reach, splat.centre.y + std::sin(angle) * reach},
+			            splat.radius * ((i % 3) ? 0.32f : 0.42f), mud);
+		}
+	}
 }
 
 void App::DrawPlaying() const
 {
-	const float s = ui::Scale(GetScreenHeight());
-
-	for (const Enemy &enemy : run.Enemies())
-	{
-		const Rectangle dst = run.RectOf(enemy);
-		Color tint = WHITE;
-		if (run.Frozen()) tint = Color{130, 180, 255, 255};
-		else if (enemy.poisoned) tint = Color{150, 255, 120, 255};
-		DrawGorilla(dst, 0.0f, tint);
-
-		if (enemy.maxHp > 1) // one block per hit still needed
-		{
-			const float gap = 2 * s, barH = 7 * s;
-			const float blockW = (dst.width - gap * (enemy.maxHp + 1)) / enemy.maxHp;
-			DrawRectangleRec({dst.x, dst.y, dst.width, barH + 2 * gap}, Color{0, 0, 0, 170});
-			for (int i = 0; i < enemy.hp; i++)
-			{
-				DrawRectangleRec({dst.x + gap + i * (blockW + gap), dst.y + gap, blockW, barH}, Color{230, 60, 60, 255});
-			}
-		}
-	}
+	for (const Enemy &enemy : run.Enemies()) DrawEnemy(enemy);
 
 	for (const Flyer &flyer : run.Flyers())
 	{
-		const Vector2 size = run.EnemyPixelSize();
-		DrawGorilla({flyer.position.x, flyer.position.y, size.x, size.y}, flyer.spin, Color{255, 255, 255, 170});
+		DrawGorilla({flyer.position.x, flyer.position.y, flyer.size.x, flyer.size.y}, flyer.spin, Color{255, 255, 255, 170});
 	}
 
+	DrawMud();
 	DrawEffects();
 	DrawTaunt();
 	DrawHud();
@@ -1124,11 +1396,10 @@ void App::DrawEffects() const
 			case Effect::Type::Text:
 			{
 				const int fs = (int)(30 * s);
-				const int tw = MeasureText(e.text, fs);
+				const int tw = MeasureText(e.text.c_str(), fs);
 				const float x = std::max(0.0f, std::min(e.from.x - tw / 2.0f, (float)(GetScreenWidth() - tw)));
 				const float y = std::max(0.0f, e.from.y - fs - (1.0f - left) * 40 * s); // drifts upward
-				const Color color = (e.text[0] == 'C') ? GOLD : Color{255, 90, 90, 255};
-				DrawShadowedText(e.text, x, y, fs, Fade(color, std::min(1.0f, left * 2)));
+				DrawShadowedText(e.text.c_str(), x, y, fs, Fade(e.color, std::min(1.0f, left * 2)));
 				break;
 			}
 			case Effect::Type::Lightning:
@@ -1175,15 +1446,35 @@ void App::DrawHud() const
 
 	// Top-left: progress and the controls.
 	DrawRectangle(0, 0, (int)(360 * s), (int)(126 * s), backing);
-	const int target = EnemiesForLevel(run.Level());
-	std::snprintf(text, sizeof text, "Defeated: %d / %d", target - (int)run.Enemies().size(), target);
+	const int target = run.LevelTotal();
+	std::snprintf(text, sizeof text, "Defeated: %d / %d", target - run.Remaining(), target);
 	DrawText(text, 10, (int)(10 * s), (int)(28 * s), RAYWHITE);
 	const std::string pauseHint = KeyName(settings.Key(Action::Pause)) + " - pause";
-	const std::string upgradeHint = "Hold " + KeyName(settings.Key(Action::ShowUpgrades)) + " - upgrades";
+	const std::string upgradeHint = "Hold " + KeyName(settings.Key(Action::ShowUpgrades)) + " - your build";
 	DrawText(pauseHint.c_str(), 10, (int)(46 * s), (int)(20 * s), dim);
 	DrawText(upgradeHint.c_str(), 10, (int)(72 * s), (int)(20 * s), dim);
 	const std::string restartHint = KeyName(settings.Key(Action::Restart)) + " - restart";
 	DrawText(restartHint.c_str(), 10, (int)(98 * s), (int)(20 * s), dim);
+
+	// Challenges the Joker has switched on, under the top-left panel.
+	float jokerY = 134 * s;
+	for (int i = 0; i < kChallengeCount; i++)
+	{
+		if (run.Challenged().thisLevel[i] == 0) continue;
+		const std::string line = std::string("Joker: ") + GetChallengeInfo((Challenge)i).name;
+		DrawShadowedText(line.c_str(), 10, jokerY, (int)(18 * s), Color{210, 130, 255, 255});
+		jokerY += 22 * s;
+	}
+
+	if (const Enemy *boss = run.Boss())
+	{
+		DrawRectangleRec(l.bossBar, Color{40, 8, 40, 230});
+		DrawRectangleRec({l.bossBar.x, l.bossBar.y, l.bossBar.width * boss->hp / boss->maxHp, l.bossBar.height},
+		                 Color{170, 30, 170, 255});
+		DrawRectangleLinesEx(l.bossBar, std::max(1.0f, 2 * s), RAYWHITE);
+		std::snprintf(text, sizeof text, "BOSS  %d / %d", boss->hp, boss->maxHp);
+		ui::DrawCenteredText(text, l.bossBar, (int)(15 * s), RAYWHITE);
+	}
 
 	// Bottom-left: the red HP bar.
 	const float share = std::max(0.0f, std::min(1.0f, (float)run.Hp() / run.MaxHp()));
@@ -1195,13 +1486,19 @@ void App::DrawHud() const
 	DrawShadowedText(text, l.hpBar.x + (l.hpBar.width - MeasureText(text, hpFont)) / 2,
 	                 l.hpBar.y + (l.hpBar.height - hpFont) / 2, hpFont, RAYWHITE);
 
+	if (run.AllOrNothingLevel())
+	{
+		DrawShadowedText("ALL OR NOTHING", l.hpBar.x, l.hpBar.y - 20 * s, (int)(15 * s), warning);
+	}
+
 	// Bottom-middle: the timer, with the level beside it.
 	DrawRectangleRec(l.timer, backing);
 	std::snprintf(text, sizeof text, "Time %.1f", run.TimeLeft());
 	ui::DrawCenteredText(text, l.timer, l.fontSize, run.TimeLeft() <= 5.0f ? warning : RAYWHITE);
 	DrawRectangleRec(l.level, backing);
-	std::snprintf(text, sizeof text, "Level %d / %d", run.Level(), kLevelCount);
-	ui::DrawCenteredText(text, l.level, l.fontSize, RAYWHITE);
+	if (IsBossLevel(run.Level())) std::snprintf(text, sizeof text, "BOSS LEVEL");
+	else std::snprintf(text, sizeof text, "Level %d / %d", run.Level(), kLevelCount);
+	ui::DrawCenteredText(text, l.level, l.fontSize, IsBossLevel(run.Level()) ? warning : RAYWHITE);
 }
 
 void App::DrawTaunt() const
@@ -1223,41 +1520,90 @@ void App::DrawTaunt() const
 	DrawShadowedText(msg, tx, ty, fs, Color{255, 255, 255, a});
 }
 
-void App::DrawLevelComplete(Vector2 mouse) const
+// One card on a pick screen; the chosen one is highlighted.
+void App::DrawPickCard(Rectangle card, const char *title, const char *text, const char *footer, bool chosen,
+                       bool hovered) const
 {
 	const float s = ui::Scale(GetScreenHeight());
-	LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
-	const Color dim = {200, 205, 215, 255};
+	const float pad = 16 * s;
 
-	char text[64];
+	ui::DrawButton(card, "", hovered || chosen, (int)(26 * s));
+	if (chosen)
+	{
+		const float edge = std::max(3.0f, 6 * s);
+		DrawRectangleLinesEx({card.x - edge, card.y - edge, card.width + 2 * edge, card.height + 2 * edge}, edge, GOLD);
+	}
+	ui::DrawCenteredText(title, {card.x, card.y + 28 * s, card.width, 30 * s}, (int)(28 * s), GOLD);
+	ui::DrawWrappedText(text, {card.x + pad, card.y + 92 * s, card.width - 2 * pad, card.height - 150 * s},
+	                    (int)(22 * s), RAYWHITE);
+	ui::DrawCenteredText(chosen ? "SELECTED" : footer, {card.x, card.y + card.height - 46 * s, card.width, 24 * s},
+	                     (int)(20 * s), chosen ? GOLD : LIGHTGRAY);
+}
+
+void App::DrawPickFooter(Vector2 mouse, const char *label, bool ready) const
+{
+	const float s = ui::Scale(GetScreenHeight());
+	const LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
+
+	const bool hovered = ready && inputDelay <= 0.0f && ui::Hit(l.confirm, mouse);
+	DrawRectangleRec(l.confirm, hovered ? Color{60, 170, 85, 255} : ready ? Color{40, 125, 60, 255} : Color{55, 58, 66, 255});
+	DrawRectangleLinesEx(l.confirm, 2, ready ? RAYWHITE : GRAY);
+	ui::DrawCenteredText(label, l.confirm, l.fontSize, ready ? RAYWHITE : GRAY);
+
+	const std::string hint = "Hold " + KeyName(settings.Key(Action::ShowUpgrades)) + " to see your build     " +
+	                         KeyName(settings.Key(Action::Restart)) + " - restart";
+	ui::DrawCenteredText(hint.c_str(), l.hint, (int)(20 * s), Color{200, 205, 215, 255});
+}
+
+void App::DrawLevelComplete(Vector2 mouse) const
+{
+	const LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
+	const bool takeAll = run.TakesAllOffers();
+
+	char text[96];
 	std::snprintf(text, sizeof text, "Level %d cleared!", run.Level());
 	ui::DrawCenteredText(text, l.heading, l.headingFontSize, RAYWHITE);
-	std::snprintf(text, sizeof text, "Pick 1 of %d   -   HP: %d", (int)offers.size(), run.Hp());
-	ui::DrawCenteredText(text, l.prompt, l.fontSize, dim);
+	if (takeAll) std::snprintf(text, sizeof text, "All or Nothing paid off: you get all %d!   HP: %d", (int)offers.size(), run.Hp());
+	else std::snprintf(text, sizeof text, "Pick 1 of %d   -   HP: %d", (int)offers.size(), run.Hp());
+	ui::DrawCenteredText(text, l.prompt, l.fontSize, takeAll ? GOLD : Color{200, 205, 215, 255});
 
 	for (size_t i = 0; i < offers.size(); i++)
 	{
 		const Rectangle card = l.cards[i];
 		const UpgradeInfo &info = GetUpgradeInfo(offers[i]);
-		ui::DrawButton(card, "", inputDelay <= 0.0f && ui::Hit(card, mouse), l.fontSize);
-
-		const float pad = 16 * s;
-		ui::DrawCenteredText(info.name, {card.x, card.y + 30 * s, card.width, 30 * s}, (int)(28 * s), GOLD);
-		ui::DrawWrappedText(info.description, {card.x + pad, card.y + 100 * s, card.width - 2 * pad, card.height - 160 * s},
-		                    (int)(22 * s), RAYWHITE);
-
 		const int have = run.Owned().Count(offers[i]);
 		if (have > 0) std::snprintf(text, sizeof text, "Owned: %d", have);
 		else std::snprintf(text, sizeof text, "New");
-		ui::DrawCenteredText(text, {card.x, card.y + card.height - 50 * s, card.width, 24 * s}, (int)(20 * s), LIGHTGRAY);
+		const bool hovered = !takeAll && inputDelay <= 0.0f && ui::Hit(card, mouse);
+		DrawPickCard(card, info.name, info.description, text, takeAll || selected == (int)i, hovered);
 	}
 
-	const std::string hint = "Hold " + KeyName(settings.Key(Action::ShowUpgrades)) + " to see your upgrades     " +
-	                         KeyName(settings.Key(Action::Restart)) + " - restart";
-	const float below = l.cards[0].y + l.cards[0].height + 20 * s;
-	ui::DrawCenteredText(hint.c_str(), {0, below, (float)GetScreenWidth(), 24 * s}, (int)(20 * s), dim);
-
+	const std::string label = takeAll ? "Take all " + std::to_string(offers.size()) : "Confirm";
+	DrawPickFooter(mouse, label.c_str(), takeAll || selected >= 0);
 	DrawTaunt();
+}
+
+void App::DrawChallenge(Vector2 mouse) const
+{
+	const LevelCompleteLayout l = GetLevelCompleteLayout(GetScreenWidth(), GetScreenHeight());
+
+	ui::DrawCenteredText("Choose a challenge", l.heading, l.headingFontSize, Color{255, 90, 90, 255});
+	const bool bossNext = IsBossLevel(run.Level() + 1);
+	ui::DrawCenteredText(bossNext ? "The boss battle is next. Pick 1 of 3" : "The gorillas get stronger. Pick 1 of 3",
+	                     l.prompt, l.fontSize, Color{200, 205, 215, 255});
+
+	char text[32];
+	for (size_t i = 0; i < challengeOffers.size(); i++)
+	{
+		const ChallengeInfo &info = GetChallengeInfo(challengeOffers[i]);
+		const int have = run.Challenged().picked[(int)challengeOffers[i]];
+		if (have > 0) std::snprintf(text, sizeof text, "Active: %d", have);
+		else std::snprintf(text, sizeof text, "New");
+		const bool hovered = inputDelay <= 0.0f && ui::Hit(l.cards[i], mouse);
+		DrawPickCard(l.cards[i], info.name, info.description, text, selected == (int)i, hovered);
+	}
+
+	DrawPickFooter(mouse, "Confirm", selected >= 0);
 }
 
 void App::DrawEnd(Vector2 mouse) const
@@ -1273,15 +1619,14 @@ void App::DrawEnd(Vector2 mouse) const
 	if (won) std::snprintf(text, sizeof text, "All %d levels cleared - %d gorillas defeated", kLevelCount, run.TotalDefeated());
 	else std::snprintf(text, sizeof text, "Reached level %d of %d - %d gorillas defeated", run.Level(), kLevelCount, run.TotalDefeated());
 	ui::DrawCenteredText(text, l.summary, l.fontSize, RAYWHITE);
-	std::snprintf(text, sizeof text, "Clicks used: %d (%d missed)     Time taken: %s", run.Clicks(), run.Misses(),
-	              FormatTime(run.TimePlayed()).c_str());
+	std::snprintf(text, sizeof text, "Clicks used: %d (%d missed)     Time taken: %s%s", run.Clicks(), run.Misses(),
+	              FormatTime(run.TimePlayed()).c_str(), (won && newBestTime) ? "   New best!" : "");
 	ui::DrawCenteredText(text, l.stats, l.fontSize, RAYWHITE);
 
 	DrawRectangleRec(l.buffs, Color{30, 36, 50, 235});
 	DrawRectangleLinesEx(l.buffs, 2, Color{120, 135, 170, 255});
-	ui::DrawCenteredText("Your buffs", {l.buffs.x, l.buffs.y + 10 * s, l.buffs.width, 36 * s}, (int)(30 * s), RAYWHITE);
-	// Room for one upgrade per level cleared.
-	DrawUpgradeRows({l.buffs.x, l.buffs.y + 54 * s, l.buffs.width, l.buffs.height - 60 * s}, 36 * s);
+	ui::DrawCenteredText("Your build", {l.buffs.x, l.buffs.y + 10 * s, l.buffs.width, 36 * s}, (int)(30 * s), RAYWHITE);
+	DrawBuild({l.buffs.x, l.buffs.y + 52 * s, l.buffs.width, l.buffs.height - 58 * s});
 
 	const bool ready = inputDelay <= 0.0f;
 	const std::string restart = "Restart (" + KeyName(settings.Key(Action::Restart)) + ")";
