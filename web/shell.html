@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- The page around the web build. Menu font: Roboto by Christian Robertson, Apache License 2.0. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GangRilla</title>
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #14181f; color: #eee; font-family: sans-serif; }
+	body { display: flex; align-items: center; justify-content: center; }
+	/* As large as fits, keeping 16:9. !important beats the size the game sets on the canvas. */
+	canvas { display: block; outline: none; width: min(100vw, 177.78vh) !important; height: min(100vh, 56.25vw) !important; }
+	#status { position: absolute; }
+</style>
+</head>
+<body>
+<div id="status">Loading...</div>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<script>
+	var Module = {
+		canvas: document.getElementById("canvas"),
+		setStatus: function (text) {
+			var status = document.getElementById("status");
+			status.textContent = text;
+			status.style.display = text ? "block" : "none";
+		}
+	};
+	// Keys the game may use must not scroll the page or move the focus away.
+	window.addEventListener("keydown", function (event) {
+		var keys = [" ", "Tab", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+		if (keys.indexOf(event.key) !== -1) event.preventDefault();
+	});
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

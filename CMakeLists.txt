@@ -33,13 +33,21 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build Raylib as static libraries" FORCE)
 
 project(mygame)
 
+#the browser (WebAssembly) build, made with build_web.bat
+if(EMSCRIPTEN)
+	set(PLATFORM "Web" CACHE STRING "Platform to build for." FORCE)
+	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION FALSE)
+endif()
+
 
 
 
 #Add raylib, and here you would add other libraries if needed!
 add_subdirectory(thirdparty/raylib-5.0)
-add_subdirectory(thirdparty/imgui-docking)
-add_subdirectory(thirdparty/rlImGui)
+if(NOT EMSCRIPTEN) #the game doesn't use these, so the web build leaves them out
+	add_subdirectory(thirdparty/imgui-docking)
+	add_subdirectory(thirdparty/rlImGui)
+endif()
 
 
 # MY_SOURCES is defined to be a list of all the source files for my game 
@@ -53,7 +61,11 @@ set_property(TARGET "${CMAKE_PROJECT_NAME}" PROPERTY CXX_STANDARD 17)
 
 
 
-if(PRODUCTION_BUILD)
+if(EMSCRIPTEN)
+	#resources are packaged with the page and appear at /resources
+	target_compile_definitions("${CMAKE_PROJECT_NAME}" PUBLIC RESOURCES_PATH="/resources/" PRODUCTION_BUILD=0)
+
+elseif(PRODUCTION_BUILD)
 	# setup the ASSETS_PATH macro to be in the root folder of your exe
 	target_compile_definitions("${CMAKE_PROJECT_NAME}" PUBLIC RESOURCES_PATH="./resources/") 
 
@@ -94,6 +106,17 @@ target_include_directories("${CMAKE_PROJECT_NAME}" PUBLIC "${CMAKE_CURRENT_SOURC
 
 
 # Link raylib library statically, Here wou would add other libraries!
-target_link_libraries("${CMAKE_PROJECT_NAME}" PRIVATE 
-	raylib_static imgui rlimgui
-)
+if(EMSCRIPTEN)
+	target_link_libraries("${CMAKE_PROJECT_NAME}" PRIVATE raylib)
+	set_target_properties("${CMAKE_PROJECT_NAME}" PROPERTIES OUTPUT_NAME "index" SUFFIX ".html")
+	target_link_options("${CMAKE_PROJECT_NAME}" PRIVATE
+		-sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 -sFORCE_FILESYSTEM=1
+		"SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
+		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/resources@/resources"
+		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/imgui-docking/imgui/misc/fonts/Roboto-Medium.ttf@/fonts/Roboto-Medium.ttf"
+	)
+else()
+	target_link_libraries("${CMAKE_PROJECT_NAME}" PRIVATE
+		raylib_static imgui rlimgui
+	)
+endif()

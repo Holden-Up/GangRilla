@@ -1,6 +1,7 @@
 #pragma once
 
 #include "display.h"
+#include "platform.h"
 #include "raylib.h"
 #include "run.h"
 #include "settings.h"
@@ -93,8 +94,9 @@ struct EndLayout
 	int headingFontSize, fontSize;
 };
 
-MenuLayout GetMenuLayout(int screenWidth, int screenHeight);
-OptionsLayout GetOptionsLayout(int screenWidth, int screenHeight);
+// In a browser there is no Exit, resolution, fullscreen or FPS limit: those rectangles are empty.
+MenuLayout GetMenuLayout(int screenWidth, int screenHeight, bool web = kWebBuild);
+OptionsLayout GetOptionsLayout(int screenWidth, int screenHeight, bool web = kWebBuild);
 KeybindsLayout GetKeybindsLayout(int screenWidth, int screenHeight);
 CursorLayout GetCursorLayout(int screenWidth, int screenHeight);
 HudLayout GetHudLayout(int screenWidth, int screenHeight);
