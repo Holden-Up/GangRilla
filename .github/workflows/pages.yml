@@ -1,0 +1,62 @@
+# Builds the browser version of the game and publishes it to GitHub Pages from `staging`.
+#
+# - Pull requests into staging: build only, to catch errors.
+# - Pushes (merges) to staging: build, then publish.
+
+name: Web build and Pages
+
+on:
+  push:
+    branches: [staging]
+  pull_request:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The compiler version, close to the release of the bundled raylib 5.0.
+  EMSDK_IMAGE: emscripten/emsdk:3.1.50
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build with Emscripten
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$EMSDK_IMAGE" bash -ec '
+            emcmake cmake -S . -B out/build/web -DCMAKE_BUILD_TYPE=Release
+            cmake --build out/build/web --parallel "$(nproc)"
+          '
+
+      - name: Collect the website files
+        run: |
+          mkdir site
+          cp out/build/web/index.html out/build/web/index.js \
+             out/build/web/index.wasm out/build/web/index.data site/
+          ls -l site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/staging' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
