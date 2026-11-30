@@ -1,5 +1,6 @@
 #include "app.h"
 #include "best_time.h"
+#include "paths.h"
 #include "platform.h"
 #include "raylib.h"
 
@@ -21,12 +22,17 @@ static void RunFrame(App &app)
 int main()
 {
 #if PRODUCTION_BUILD
-	// The shipped game finds resources/ next to the exe, however it was launched.
-	ChangeDirectory(GetApplicationDirectory());
+	// The shipped game finds resources/ however it was launched.
+#ifdef __APPLE__
+	// In GangRilla.app the program is in Contents/MacOS and resources/ is in Contents/Resources.
+	ChangeDirectory((std::string(GetApplicationDirectory()) + "../Resources").c_str());
+#else
+	ChangeDirectory(GetApplicationDirectory()); // next to the exe
+#endif
 #endif
 
-	// Saved next to the exe so it works wherever the game is installed/copied.
-	const std::string settingsPath = std::string(GetApplicationDirectory()) + "settings.cfg";
+	// Next to the exe so it works wherever the game is copied (macOS: the user's data folder).
+	const std::string settingsPath = SettingsPath(GetApplicationDirectory());
 	RestoreFile(settingsPath);
 	Settings settings = LoadSettings(settingsPath);
 

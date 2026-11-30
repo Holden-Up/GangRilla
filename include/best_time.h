@@ -3,7 +3,8 @@
 
 #include <string>
 
-// %LOCALAPPDATA%\GangRilla\best_time_15_levels.txt, or `fallbackFolder` if that variable isn't set.
+// best_time_15_levels.txt in %LOCALAPPDATA%\GangRilla (macOS: ~/Library/Application Support/
+// GangRilla), or in `fallbackFolder` if that location is unknown.
 std::string BestTimePath(const std::string &fallbackFolder);
 
 // Seconds, or 0 if there is no (readable, sensible) best time yet.
