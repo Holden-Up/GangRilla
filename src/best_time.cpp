@@ -1,5 +1,7 @@
 #include "best_time.h"
 
+#include "paths.h"
+
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -7,9 +9,13 @@
 
 std::string BestTimePath(const std::string &fallbackFolder)
 {
+#ifdef __APPLE__
+	const std::filesystem::path folder = MacDataFolder(std::getenv("HOME"), fallbackFolder);
+#else
 	const char *local = std::getenv("LOCALAPPDATA");
 	const std::filesystem::path folder = (local && *local) ? std::filesystem::path(local) / "GangRilla"
 	                                                       : std::filesystem::path(fallbackFolder);
+#endif
 	return (folder / "best_time_15_levels.txt").string(); // times for other lengths don't compare
 }
 
