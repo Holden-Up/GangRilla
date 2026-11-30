@@ -173,6 +173,11 @@ Settings LoadSettings(const std::string &path)
 
 bool SaveSettings(const Settings &settings, const std::string &path)
 {
+	// The folder may not exist yet (it is the user's data folder on macOS).
+	std::error_code folderError;
+	const std::filesystem::path folder = std::filesystem::path(path).parent_path();
+	if (!folder.empty()) std::filesystem::create_directories(folder, folderError);
+
 	// Write to a temp file first so a crash mid-write can't leave a half-written settings file.
 	std::string tmp = path + ".tmp";
 	{
