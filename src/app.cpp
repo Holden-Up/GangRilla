@@ -15,7 +15,7 @@
 // Layout
 // ---------------------------------------------------------------------------------------
 
-MenuLayout GetMenuLayout(int w, int h)
+MenuLayout GetMenuLayout(int w, int h, bool web)
 {
 	const float s = ui::Scale(h);
 	MenuLayout l;
@@ -31,19 +31,20 @@ MenuLayout GetMenuLayout(int w, int h)
 	l.play = {x, top, bw, bh};
 	l.options = {x, top + bh + gap, bw, bh};
 	l.exit = {x, top + 2 * (bh + gap), bw, bh};
+	if (web) l.exit = {}; // a web page can't close itself
 	l.title = {(w - 760 * s) / 2.0f, 28 * s, 760 * s, 150 * s};
 	l.bestTime = {x, top - 50 * s, bw, 38 * s};
 	return l;
 }
 
-OptionsLayout GetOptionsLayout(int w, int h)
+OptionsLayout GetOptionsLayout(int w, int h, bool web)
 {
 	const float s = ui::Scale(h);
 	OptionsLayout l;
 	l.headingFontSize = (int)(40 * s);
 	l.fontSize = (int)(28 * s);
 
-	const float pw = 600 * s, ph = 570 * s, pad = 30 * s, rowH = 52 * s;
+	const float pw = 600 * s, ph = (web ? 400 : 570) * s, pad = 30 * s, rowH = 52 * s;
 	l.panel = {(w - pw) / 2.0f, (h - ph) / 2.0f, pw, ph};
 	const float x = l.panel.x, y = l.panel.y;
 
@@ -60,15 +61,28 @@ OptionsLayout GetOptionsLayout(int w, int h)
 		prev = {value.x - g - arrow, top, arrow, rowH};
 		label = {x + pad, top, prev.x - (x + pad), rowH};
 	};
-	picker(row(0), l.resolutionLabel, l.resolutionPrev, l.resolutionValue, l.resolutionNext);
-	l.fullscreen = {x + pad, row(1), pw - 2 * pad, rowH};
-	l.mute = {x + pad, row(2), pw - 2 * pad, rowH};
-	l.showFps = {x + pad, row(3), pw - 2 * pad, rowH};
-	picker(row(4), l.fpsLabel, l.fpsPrev, l.fpsValue, l.fpsNext);
+	float buttonsTop = y + 406 * s;
+	if (web)
+	{
+		// The browser decides the size, fullscreen and frame rate.
+		l.resolutionLabel = l.resolutionPrev = l.resolutionValue = l.resolutionNext = {};
+		l.fullscreen = l.fpsLabel = l.fpsPrev = l.fpsValue = l.fpsNext = {};
+		l.mute = {x + pad, row(0), pw - 2 * pad, rowH};
+		l.showFps = {x + pad, row(1), pw - 2 * pad, rowH};
+		buttonsTop = row(2) + 10 * s;
+	}
+	else
+	{
+		picker(row(0), l.resolutionLabel, l.resolutionPrev, l.resolutionValue, l.resolutionNext);
+		l.fullscreen = {x + pad, row(1), pw - 2 * pad, rowH};
+		l.mute = {x + pad, row(2), pw - 2 * pad, rowH};
+		l.showFps = {x + pad, row(3), pw - 2 * pad, rowH};
+		picker(row(4), l.fpsLabel, l.fpsPrev, l.fpsValue, l.fpsNext);
+	}
 
 	const float half = (pw - 2 * pad - g) / 2;
-	l.keybinds = {x + pad, y + 406 * s, half, rowH};
-	l.cursor = {x + pad + half + g, y + 406 * s, half, rowH};
+	l.keybinds = {x + pad, buttonsTop, half, rowH};
+	l.cursor = {x + pad + half + g, buttonsTop, half, rowH};
 
 	const float bw = 220 * s;
 	l.back = {x + (pw - bw) / 2, y + ph - 24 * s - rowH, bw, rowH};
@@ -205,6 +219,13 @@ static const float kFactAngle = -30.0f;  // degrees; negative rises to the right
 static const float kFactPulseSeconds = 1.2f; // one grow-and-shrink
 static const float kFactPulseGrow = 0.12f;   // 0.12 = up to 12% bigger
 
+// Smooth scaling. Browsers (WebGL 1) can't make mipmaps for images of any size, so skip them there.
+static void SmoothScaling(Texture2D &texture)
+{
+	if (!kWebBuild) GenTextureMipmaps(&texture);
+	SetTextureFilter(texture, kWebBuild ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_TRILINEAR);
+}
+
 // Loads an image as a smoothly scaling texture.
 static bool LoadSmoothTexture(const char *path, Texture2D &out)
 {
@@ -214,8 +235,7 @@ static bool LoadSmoothTexture(const char *path, Texture2D &out)
 		TraceLog(LOG_WARNING, "Could not load %s", path);
 		return false;
 	}
-	GenTextureMipmaps(&out);
-	SetTextureFilter(out, TEXTURE_FILTER_TRILINEAR);
+	SmoothScaling(out);
 	return true;
 }
 
@@ -278,11 +298,16 @@ App::App(const Settings &initial, const std::string &path, const std::string &be
 {
 	if (!bestTimePath.empty()) bestTime = LoadBestTime(bestTimePath);
 
-	int monitor = GetCurrentMonitor();
-	available = ResolutionsFittingMonitor(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
-	if (available.empty()) available = AllResolutions(); // monitor size unknown: don't offer nothing
+	if (kWebBuild) available = {{GetScreenWidth(), GetScreenHeight()}}; // the page scales the picture
+	else
+	{
+		int monitor = GetCurrentMonitor();
+		available = ResolutionsFittingMonitor(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+		if (available.empty()) available = AllResolutions(); // monitor size unknown: don't offer nothing
+	}
 
 	settings = SanitizeSettings(initial, available);
+	if (kWebBuild) settings.fullscreen = false;
 
 	if (IsAudioDeviceReady()) hasClickSound = MakeClickSound(clickSound);
 	ApplyAudio();
@@ -359,8 +384,7 @@ void App::LoadLogo()
 		if (!IsTextureReady(logo)) continue;
 
 		hasLogo = true;
-		GenTextureMipmaps(&logo);
-		SetTextureFilter(logo, TEXTURE_FILTER_TRILINEAR);
+		SmoothScaling(logo);
 		return;
 	}
 	TraceLog(LOG_WARNING, "Could not load the logo; showing the title as text");
@@ -373,6 +397,7 @@ void App::LoadMenuFont()
 
 	// First one found wins.
 	const std::string candidates[] = {
+		"/fonts/Roboto-Medium.ttf",                                 // web build: packaged with the page
 		winFonts + "segoeuib.ttf",                                  // Windows: Segoe UI Bold
 		winFonts + "arialbd.ttf",                                   // Windows: Arial Bold
 		"/System/Library/Fonts/Supplemental/Arial Bold.ttf",        // macOS
@@ -386,8 +411,7 @@ void App::LoadMenuFont()
 
 		menuFont = font;
 		hasMenuFont = true;
-		GenTextureMipmaps(&menuFont.texture);
-		SetTextureFilter(menuFont.texture, TEXTURE_FILTER_TRILINEAR);
+		SmoothScaling(menuFont.texture);
 		return;
 	}
 	TraceLog(LOG_WARNING, "No menu font found; using the built-in one");
@@ -432,7 +456,8 @@ void App::ApplyAudio()
 
 void App::ApplyFrameLimit()
 {
-	SetTargetFPS(settings.fpsLimit); // 0 = unlimited
+	// 0 = unlimited. A browser already paces the game, and waiting would stall the page.
+	SetTargetFPS(kWebBuild ? 0 : settings.fpsLimit);
 }
 
 void App::ApplyCursor()
@@ -443,7 +468,8 @@ void App::ApplyCursor()
 
 void App::SaveNow()
 {
-	if (!SaveSettings(settings, settingsPath)) TraceLog(LOG_WARNING, "Could not save settings to %s", settingsPath.c_str());
+	if (SaveSettings(settings, settingsPath)) PersistFile(settingsPath);
+	else TraceLog(LOG_WARNING, "Could not save settings to %s", settingsPath.c_str());
 }
 
 void App::PlayClick()
@@ -512,10 +538,9 @@ void App::RecordTime()
 	if (!newBestTime) return;
 
 	bestTime = time;
-	if (!bestTimePath.empty() && !SaveBestTime(bestTime, bestTimePath))
-	{
-		TraceLog(LOG_WARNING, "Could not save the best time to %s", bestTimePath.c_str());
-	}
+	if (bestTimePath.empty()) return;
+	if (SaveBestTime(bestTime, bestTimePath)) PersistFile(bestTimePath);
+	else TraceLog(LOG_WARNING, "Could not save the best time to %s", bestTimePath.c_str());
 }
 
 void App::CycleResolution(int direction)
@@ -957,7 +982,7 @@ void App::DrawMenu(Vector2 mouse) const
 	ui::DrawCenteredText(best.c_str(), l.bestTime, (int)(24 * s), GOLD);
 	ui::DrawButton(l.play, "Play Game", ui::Hit(l.play, mouse), l.buttonFontSize);
 	ui::DrawButton(l.options, "Options", ui::Hit(l.options, mouse), l.buttonFontSize);
-	ui::DrawButton(l.exit, "Exit", ui::Hit(l.exit, mouse), l.buttonFontSize);
+	if (l.exit.width > 0) ui::DrawButton(l.exit, "Exit", ui::Hit(l.exit, mouse), l.buttonFontSize);
 	DrawFact(l, titleArea);
 }
 
@@ -1038,22 +1063,26 @@ void App::DrawOptions(Vector2 mouse) const
 
 	ui::DrawCenteredText("Options", l.heading, l.headingFontSize, RAYWHITE);
 
-	DrawText("Resolution", (int)l.resolutionLabel.x, (int)(l.resolutionLabel.y + (l.resolutionLabel.height - l.fontSize) / 2), l.fontSize, RAYWHITE);
-	ui::DrawButton(l.resolutionPrev, "<", ui::Hit(l.resolutionPrev, mouse), l.fontSize);
-	ui::DrawButton(l.resolutionNext, ">", ui::Hit(l.resolutionNext, mouse), l.fontSize);
-	char value[32];
-	std::snprintf(value, sizeof value, "%d x %d", settings.resolution.width, settings.resolution.height);
-	ui::DrawCenteredText(value, l.resolutionValue, l.fontSize, RAYWHITE);
+	const bool desktop = l.resolutionPrev.width > 0; // size, fullscreen and FPS limit
+	if (desktop)
+	{
+		DrawText("Resolution", (int)l.resolutionLabel.x, (int)(l.resolutionLabel.y + (l.resolutionLabel.height - l.fontSize) / 2), l.fontSize, RAYWHITE);
+		ui::DrawButton(l.resolutionPrev, "<", ui::Hit(l.resolutionPrev, mouse), l.fontSize);
+		ui::DrawButton(l.resolutionNext, ">", ui::Hit(l.resolutionNext, mouse), l.fontSize);
+		char value[32];
+		std::snprintf(value, sizeof value, "%d x %d", settings.resolution.width, settings.resolution.height);
+		ui::DrawCenteredText(value, l.resolutionValue, l.fontSize, RAYWHITE);
+		ui::DrawCheckbox(l.fullscreen, "Fullscreen", settings.fullscreen, ui::Hit(l.fullscreen, mouse), l.fontSize);
 
-	ui::DrawCheckbox(l.fullscreen, "Fullscreen", settings.fullscreen, ui::Hit(l.fullscreen, mouse), l.fontSize);
+		DrawText("FPS limit", (int)l.fpsLabel.x, (int)(l.fpsLabel.y + (l.fpsLabel.height - l.fontSize) / 2), l.fontSize, RAYWHITE);
+		ui::DrawButton(l.fpsPrev, "<", ui::Hit(l.fpsPrev, mouse), l.fontSize);
+		ui::DrawButton(l.fpsNext, ">", ui::Hit(l.fpsNext, mouse), l.fontSize);
+		const std::string limit = settings.fpsLimit == 0 ? "Unlimited" : std::to_string(settings.fpsLimit);
+		ui::DrawCenteredText(limit.c_str(), l.fpsValue, l.fontSize, RAYWHITE);
+	}
+
 	ui::DrawCheckbox(l.mute, "Mute audio", settings.muted, ui::Hit(l.mute, mouse), l.fontSize);
-
 	ui::DrawCheckbox(l.showFps, "Show FPS counter", settings.showFps, ui::Hit(l.showFps, mouse), l.fontSize);
-	DrawText("FPS limit", (int)l.fpsLabel.x, (int)(l.fpsLabel.y + (l.fpsLabel.height - l.fontSize) / 2), l.fontSize, RAYWHITE);
-	ui::DrawButton(l.fpsPrev, "<", ui::Hit(l.fpsPrev, mouse), l.fontSize);
-	ui::DrawButton(l.fpsNext, ">", ui::Hit(l.fpsNext, mouse), l.fontSize);
-	const std::string limit = settings.fpsLimit == 0 ? "Unlimited" : std::to_string(settings.fpsLimit);
-	ui::DrawCenteredText(limit.c_str(), l.fpsValue, l.fontSize, RAYWHITE);
 
 	ui::DrawButton(l.keybinds, "Keybinds", ui::Hit(l.keybinds, mouse), l.fontSize);
 	ui::DrawButton(l.cursor, "Cursor", ui::Hit(l.cursor, mouse), l.fontSize);
